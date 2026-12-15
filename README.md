@@ -1,4 +1,4 @@
-# LLM Fragility Lab — Measure how much your model is making things up
+# LLM Fragility Lab — Reference-based lexical drift
 
 > **A zero-dependency toolkit that turns any (response, ground-truth) pair into a drift score in [0, 1] and a categorical hallucination risk — using five complementary lexical signals blended into one number.**
 
@@ -9,11 +9,11 @@
   <img src="https://img.shields.io/badge/runtime%20deps-0-informational?style=flat-square" alt="deps">
 </p>
 
-## Why this exists
+## Overview
 
-You want to catch a hallucination the moment it happens, but every off-the-shelf "LLM eval" package pulls in `transformers`, `torch`, and 4 GB of weights just to run cosine on some embeddings. LLM Fragility Lab does the opposite: pure standard library, five cheap lexical signals (token F1, Jaccard, bigram overlap, novel-token ratio, length penalty), a single blended `drift_score`, and a categorical `low / medium / high` risk label. Runs on a Raspberry Pi. Fits in a CI check that adds 200 ms to your test suite.
+Reference-based lexical scoring can flag differences for review, but cannot establish factual correctness. Some LLM evaluation packages pull in `transformers`, `torch`, and 4 GB of weights just to run cosine on some embeddings. LLM Fragility Lab does the opposite: pure standard library, five cheap lexical signals (token F1, Jaccard, bigram overlap, novel-token ratio, length penalty), a single blended `drift_score`, and a categorical `low / medium / high` risk label. Runs on a Raspberry Pi. Fits in a CI check that adds 200 ms to your test suite.
 
-## Try it in 60 seconds
+## Quickstart
 
 ```bash
 git clone https://github.com/Danush-Aries/llm-fragility-lab.git
