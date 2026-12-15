@@ -117,32 +117,10 @@ def main() -> int:
 
     hunter = HallucinationHunter()
 
-    # ---- Batch mode -------------------------------------------------------
-    if args.batch:
-        batch_path = Path(args.batch)
-        if not batch_path.exists():
-            print(f"ERROR: file not found: {args.batch}", file=sys.stderr)
-            return 1
-        with batch_path.open() as fh:
-            data = json.load(fh)
-        pairs = [(item["response"], item["ground_truth"]) for item in data]
-        results = hunter.batch_analyze(pairs)
-        summary = hunter.summary(results)
-
-        if args.json:
-            print(json.dumps({"results": results, "summary": summary}, indent=2))
-        else:
-            for i, (pair, result) in enumerate(zip(pairs, results), start=1):
-                _print_result(i, pair[0], pair[1], result)
-            _print_summary(summary)
-        return 0
-
-    # ---- Single mode -------------------------------------------------------
-    if args.response or args.truth:
-        if not (args.response and args.truth):
-            print("ERROR: both --response and --truth are required in single mode.",
-                  file=sys.stderr)
-            return 1
+    single = args.response is not None or args.truth is not None
+    if single:
+        if args.batch is not None or args.response is None or args.truth is None:
+            parser.error("use --response and --truth together, without --batch")
         result = hunter.analyze(args.response, args.truth)
         if args.json:
             print(json.dumps(result, indent=2))
@@ -150,13 +128,37 @@ def main() -> int:
             _print_result(1, args.response, args.truth, result)
         return 0
 
-    # ---- Demo mode ---------------------------------------------------------
-    print("LLM Fragility Lab — Demo Run")
-    print("=" * 60)
-    results = hunter.batch_analyze(DEMO_PAIRS)
-    for i, (pair, result) in enumerate(zip(DEMO_PAIRS, results), start=1):
-        _print_result(i, pair[0], pair[1], result)
-    _print_summary(hunter.summary(results))
+    if args.batch is None:
+        pairs = DEMO_PAIRS
+    else:
+        try:
+            data = json.loads(Path(args.batch).read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            print("ERROR: cannot read batch as UTF-8 JSON.", file=sys.stderr)
+            return 1
+        if not isinstance(data, list) or not data:
+            print("ERROR: expected a non-empty JSON array.", file=sys.stderr)
+            return 1
+        pairs = []
+        for index, item in enumerate(data, 1):
+            if not isinstance(item, dict) or not all(
+                isinstance(item.get(key), str) for key in ("response", "ground_truth")
+            ):
+                print(f"ERROR: item {index} needs response and ground_truth strings.",
+                      file=sys.stderr)
+                return 1
+            pairs.append((item["response"], item["ground_truth"]))
+
+    results = hunter.batch_analyze(pairs)
+    summary = hunter.summary(results)
+    if args.json:
+        print(json.dumps({"results": results, "summary": summary}, indent=2))
+    else:
+        if args.batch is None:
+            print("LLM Fragility Lab — Demo Run")
+        for i, (pair, result) in enumerate(zip(pairs, results), start=1):
+            _print_result(i, pair[0], pair[1], result)
+        _print_summary(summary)
     return 0
 
 
