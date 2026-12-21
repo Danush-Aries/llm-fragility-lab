@@ -3,21 +3,24 @@ Unit tests for HallucinationHunter.
 Run with: python -m pytest tests/ -v
 """
 
+import unicodedata
+
 import pytest
+
 from backend.app.engines.hallucination_hunter import (
     HallucinationHunter,
-    _normalize,
-    _tokenize,
-    _jaccard,
     _bigram_overlap,
+    _jaccard,
+    _normalize,
     _novel_token_ratio,
     _precision_recall_f1,
+    _tokenize,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helper / utility tests
 # ---------------------------------------------------------------------------
+
 
 class TestHelpers:
     def test_normalize_lowercases(self):
@@ -25,6 +28,25 @@ class TestHelpers:
 
     def test_normalize_strips_punctuation(self):
         assert _normalize("it's a test.") == "its a test"
+
+    def test_normalize_preserves_nfd_and_combining_marks(self):
+        nfd_cafe = unicodedata.normalize("NFD", "Café")
+        assert _normalize(nfd_cafe) == "café"
+        assert _tokenize(nfd_cafe) == _tokenize("café")
+        assert _normalize("q\u0301") == "q\u0301"
+        assert _normalize("नमस्ते") == "नमस्ते"
+        assert _normalize("किताबें") == "किताबें"
+        assert _normalize("a\u20dd") == "a\u20dd"
+
+    def test_normalize_canonical_combining_order(self):
+        assert _normalize("x\u0302\u0323") == _normalize("x\u0323\u0302")
+
+    def test_normalize_drops_orphaned_combining_marks(self):
+        assert _tokenize("\u0301") == []
+        assert _tokenize("!\u0301") == []
+        assert _tokenize("Hello ❤️!") == ["hello"]
+        assert _tokenize("=\u0338") == []
+        assert _tokenize("hello \u0301 world") == ["hello", "world"]
 
     def test_tokenize_empty(self):
         assert _tokenize("") == []
@@ -64,6 +86,7 @@ class TestHelpers:
 # HallucinationHunter.analyze
 # ---------------------------------------------------------------------------
 
+
 class TestAnalyze:
     @pytest.fixture
     def hunter(self):
@@ -85,10 +108,15 @@ class TestAnalyze:
     def test_result_keys_present(self, hunter):
         result = hunter.analyze("some response", "some ground truth")
         expected_keys = {
-            "drift_score", "hallucination_risk",
-            "token_f1", "jaccard_similarity", "bigram_overlap",
-            "novel_token_ratio", "length_ratio",
-            "response_tokens", "truth_tokens",
+            "drift_score",
+            "hallucination_risk",
+            "token_f1",
+            "jaccard_similarity",
+            "bigram_overlap",
+            "novel_token_ratio",
+            "length_ratio",
+            "response_tokens",
+            "truth_tokens",
         }
         assert expected_keys == set(result.keys())
 
@@ -123,10 +151,68 @@ class TestAnalyze:
         )
         assert result["drift_score"] > 0.2
 
+    @pytest.mark.parametrize(
+        "response,truth",
+        [
+            (unicodedata.normalize("NFD", "café"), "café"),
+            (unicodedata.normalize("NFD", "naïve résumé"), "naïve résumé"),
+            ("नमस्ते", "नमस्ते"),
+            ("किताबें", "किताबें"),
+            ("a\u20dd", "a\u20dd"),
+        ],
+    )
+    def test_unicode_combining_marks_preserved_and_zero_drift(
+        self, hunter, response, truth
+    ):
+        result = hunter.analyze(response, truth)
+        assert result["response_tokens"] > 0
+        assert result["drift_score"] == 0.0
+
+    @pytest.mark.parametrize(
+        "response,truth",
+        [
+            (unicodedata.normalize("NFD", "café"), "cafe"),
+            ("q\u0301", "q"),
+            ("a\u20dd", "a"),
+        ],
+    )
+    def test_combining_marks_not_stripped_into_false_match(
+        self, hunter, response, truth
+    ):
+        result = hunter.analyze(response, truth)
+        assert result["novel_token_ratio"] == 1.0
+        assert result["token_f1"] == 0.0
+        assert result["drift_score"] == 0.95
+        assert result["hallucination_risk"] == "high"
+
+    @pytest.mark.parametrize("empty_resp", ["", "   \n\t ", "...!?", "\u0301"])
+    def test_empty_or_punctuation_response_gets_no_known_token_credit(
+        self, empty_resp
+    ):
+        novelty_only = HallucinationHunter(0, 0, 0, 1, 0)
+        res = novelty_only.analyze(empty_resp, "known")
+        assert res["response_tokens"] == 0
+        assert res["novel_token_ratio"] == 0.0
+        assert res["drift_score"] == 1.0
+        assert res["hallucination_risk"] == "high"
+
+        default_res = HallucinationHunter().analyze(empty_resp, "known")
+        assert default_res["novel_token_ratio"] == 0.0
+        assert default_res["drift_score"] == 1.0
+        assert default_res["hallucination_risk"] == "high"
+
+    def test_empty_response_and_empty_truth_novelty_only(self):
+        novelty_only = HallucinationHunter(0, 0, 0, 1, 0)
+        res = novelty_only.analyze("", "")
+        assert res["response_tokens"] == 0
+        assert res["novel_token_ratio"] == 0.0
+        assert res["drift_score"] == 1.0
+
 
 # ---------------------------------------------------------------------------
 # HallucinationHunter.batch_analyze
 # ---------------------------------------------------------------------------
+
 
 class TestBatchAnalyze:
     @pytest.fixture
@@ -154,6 +240,7 @@ class TestBatchAnalyze:
 # ---------------------------------------------------------------------------
 # HallucinationHunter.summary
 # ---------------------------------------------------------------------------
+
 
 class TestSummary:
     @pytest.fixture
@@ -186,6 +273,7 @@ class TestSummary:
 # ---------------------------------------------------------------------------
 # Weight validation
 # ---------------------------------------------------------------------------
+
 
 class TestWeightValidation:
     def test_invalid_weights_raise(self):

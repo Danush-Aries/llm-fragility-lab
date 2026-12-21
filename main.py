@@ -24,7 +24,6 @@ from pathlib import Path
 
 from backend.app.engines.hallucination_hunter import HallucinationHunter
 
-
 # ---------------------------------------------------------------------------
 # Demo data
 # ---------------------------------------------------------------------------
@@ -32,23 +31,31 @@ from backend.app.engines.hallucination_hunter import HallucinationHunter
 DEMO_PAIRS = [
     (
         "The Eiffel Tower is located in Paris, France and was completed in 1889.",
-        "The Eiffel Tower is a wrought-iron lattice tower in Paris, France, "
-        "constructed between 1887 and 1889.",
+        (
+            "The Eiffel Tower is a wrought-iron lattice tower in Paris, France, "
+            "constructed between 1887 and 1889."
+        ),
     ),
     (
         "Python was created by Guido van Rossum and first released in 1991.",
-        "Python is a high-level programming language created by Guido van Rossum, "
-        "with its first version released in 1991.",
+        (
+            "Python is a high-level programming language created by Guido van Rossum, "
+            "with its first version released in 1991."
+        ),
     ),
     (
         "The moon is made of green cheese and orbits the sun directly.",
-        "The Moon is Earth's only natural satellite, orbiting Earth at an average "
-        "distance of about 384,400 km.",
+        (
+            "The Moon is Earth's only natural satellite, orbiting Earth at an average "
+            "distance of about 384,400 km."
+        ),
     ),
     (
         "Photosynthesis converts sunlight into chemical energy stored in glucose.",
-        "Photosynthesis is the process by which plants use sunlight, water, and "
-        "carbon dioxide to produce oxygen and energy in the form of glucose.",
+        (
+            "Photosynthesis is the process by which plants use sunlight, water, and "
+            "carbon dioxide to produce oxygen and energy in the form of glucose."
+        ),
     ),
 ]
 
@@ -60,9 +67,11 @@ DEMO_PAIRS = [
 def _print_result(idx: int, response: str, ground_truth: str, result: dict) -> None:
     risk_icons = {"low": "[OK ]", "medium": "[MED]", "high": "[HGH]"}
     icon = risk_icons[result["hallucination_risk"]]
+    resp_preview = f"{response[:80]}{'...' if len(response) > 80 else ''}"
+    truth_preview = f"{ground_truth[:80]}{'...' if len(ground_truth) > 80 else ''}"
     print(f"\n--- Sample {idx} {icon} ---")
-    print(f"  Response   : {response[:80]}{'...' if len(response) > 80 else ''}")
-    print(f"  Ground truth: {ground_truth[:80]}{'...' if len(ground_truth) > 80 else ''}")
+    print(f"  Response   : {resp_preview}")
+    print(f"  Ground truth: {truth_preview}")
     print(f"  Drift score : {result['drift_score']:.4f}  "
           f"(risk: {result['hallucination_risk']})")
     print(f"  Token F1    : {result['token_f1']:.4f}  "
@@ -81,7 +90,10 @@ def _print_summary(summary: dict) -> None:
     print(f"  Min  drift score : {summary['min_drift_score']:.4f}")
     print(f"  Max  drift score : {summary['max_drift_score']:.4f}")
     rc = summary["risk_counts"]
-    print(f"  Risk distribution: low={rc['low']}  medium={rc['medium']}  high={rc['high']}")
+    print(
+        f"  Risk distribution: low={rc['low']}  "
+        f"medium={rc['medium']}  high={rc['high']}"
+    )
     print("=" * 60)
 
 
@@ -101,7 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--batch",
         type=str,
         metavar="FILE",
-        help="Path to a JSON file containing an array of {response, ground_truth} objects",
+        help="Path to a JSON array of {response, ground_truth} objects",
     )
     p.add_argument(
         "--json",

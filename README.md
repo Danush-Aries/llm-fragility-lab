@@ -37,9 +37,12 @@ Use `--json` for machine-readable results without printing sample text.
 
 ## Scoring change
 
-Identical non-empty token sequences now score zero drift. The blend includes
-the fraction of known tokens, and Unicode letters and numbers are retained.
-Recompute older baselines before comparing scores from different versions.
+Identical non-empty token sequences score zero drift. Known-token similarity
+is only awarded when the response contains at least one token (empty or
+punctuation-only responses receive zero known-token credit), and normalization
+uses Unicode NFC while preserving letters, numbers, and attached Unicode
+combining marks (`Mn`/`Mc`/`Me`). Recompute older baselines before comparing
+scores from different versions.
 
 ## How it works
 
@@ -81,7 +84,7 @@ pairs = [
 ]
 results = hunter.batch_analyze(pairs)
 summary = hunter.summary(results)
-# {'n': 2, 'mean_drift_score': ..., 'risk_counts': {'low': 1, 'medium': 1, 'high': 0}}
+# {'n': 2, 'mean_drift_score': 0.4879, 'min_drift_score': 0.4804, 'max_drift_score': 0.4953, 'risk_counts': {'low': 0, 'medium': 2, 'high': 0}}
 ```
 
 ### Custom weights
@@ -112,7 +115,9 @@ llm-fragility-lab/
 │           ├── __init__.py
 │           └── hallucination_hunter.py   # core scoring engine
 ├── tests/
+│   ├── test_cli.py                       # CLI & boundary tests
 │   └── test_hallucination_hunter.py      # scoring tests
+├── LICENSE
 ├── main.py                               # CLI entry point
 ├── samples.json                          # example batch input
 ├── requirements.txt
@@ -121,7 +126,7 @@ llm-fragility-lab/
 
 ## Stack
 
-Python 3.9+ stdlib only (`re`, `math`, `collections`) · `pytest` for the test suite · optional `numpy>=1.24` if you extend with vector metrics.
+Python 3.9+ stdlib only (`math`, `unicodedata`, `collections`) · `pytest` for the test suite · optional `numpy>=1.24` if you extend with vector metrics.
 
 ## Contributing
 

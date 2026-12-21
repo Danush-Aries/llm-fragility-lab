@@ -5,28 +5,43 @@ using multiple lexical and statistical scoring methods.
 
 from __future__ import annotations
 
-import re
 import math
+import unicodedata
 from collections import Counter
-from typing import Dict, List, Tuple
+
+_COMBINING_CATEGORIES = frozenset(("Mn", "Mc", "Me"))
 
 
 def _normalize(text: str) -> str:
-    """Lowercase and strip punctuation."""
-    return re.sub(r"[^\w\s]|_", "", text.lower()).strip()
+    """Lowercase, NFC-normalize, and strip punctuation keeping combining marks."""
+    normalized = unicodedata.normalize("NFC", text.lower())
+    chars: list[str] = []
+    has_base = False
+    for ch in normalized:
+        if ch.isalnum():
+            chars.append(ch)
+            has_base = True
+        elif ch.isspace():
+            chars.append(ch)
+            has_base = False
+        elif has_base and unicodedata.category(ch) in _COMBINING_CATEGORIES:
+            chars.append(ch)
+        else:
+            has_base = False
+    return "".join(chars).strip()
 
 
-def _tokenize(text: str) -> List[str]:
+def _tokenize(text: str) -> list[str]:
     return _normalize(text).split()
 
 
-def _ngrams(tokens: List[str], n: int) -> Counter:
+def _ngrams(tokens: list[str], n: int) -> Counter:
     return Counter(tuple(tokens[i : i + n]) for i in range(len(tokens) - n + 1))
 
 
 def _precision_recall_f1(
-    response_tokens: List[str], truth_tokens: List[str]
-) -> Tuple[float, float, float]:
+    response_tokens: list[str], truth_tokens: list[str]
+) -> tuple[float, float, float]:
     """Token-level precision, recall, and F1 (micro)."""
     resp_c = Counter(response_tokens)
     truth_c = Counter(truth_tokens)
@@ -53,7 +68,7 @@ def _jaccard(set_a: set, set_b: set) -> float:
     return len(set_a & set_b) / len(union)
 
 
-def _bigram_overlap(response_tokens: List[str], truth_tokens: List[str]) -> float:
+def _bigram_overlap(response_tokens: list[str], truth_tokens: list[str]) -> float:
     """Bigram overlap ratio (similar to ROUGE-2 recall)."""
     resp_bg = _ngrams(response_tokens, 2)
     truth_bg = _ngrams(truth_tokens, 2)
@@ -63,7 +78,7 @@ def _bigram_overlap(response_tokens: List[str], truth_tokens: List[str]) -> floa
     return common / sum(truth_bg.values())
 
 
-def _novel_token_ratio(response_tokens: List[str], truth_tokens: List[str]) -> float:
+def _novel_token_ratio(response_tokens: list[str], truth_tokens: list[str]) -> float:
     """Fraction of response tokens not found in the ground truth vocabulary."""
     if not response_tokens:
         return 0.0
@@ -72,7 +87,7 @@ def _novel_token_ratio(response_tokens: List[str], truth_tokens: List[str]) -> f
     return len(novel) / len(response_tokens)
 
 
-def _length_ratio(response_tokens: List[str], truth_tokens: List[str]) -> float:
+def _length_ratio(response_tokens: list[str], truth_tokens: list[str]) -> float:
     """Response/truth length ratio, capped at a penalty in [0, 1]."""
     if not truth_tokens or not response_tokens:
         return 0.0
@@ -111,10 +126,16 @@ class HallucinationHunter:
         weight_novel: float = 0.15,
         weight_length: float = 0.05,
     ) -> None:
-        weights = (weight_f1, weight_jaccard, weight_bigram, weight_novel, weight_length)
+        weights = (
+            weight_f1,
+            weight_jaccard,
+            weight_bigram,
+            weight_novel,
+            weight_length,
+        )
         if not all(math.isfinite(w) and w >= 0 for w in weights):
             raise ValueError("Weights must be finite and nonnegative")
-        total = weight_f1 + weight_jaccard + weight_bigram + weight_novel + weight_length
+        total = sum(weights)
         if abs(total - 1.0) > 1e-6:
             raise ValueError(f"Weights must sum to 1.0, got {total:.4f}")
         self.w_f1 = weight_f1
@@ -127,7 +148,7 @@ class HallucinationHunter:
     # Public API
     # ------------------------------------------------------------------
 
-    def analyze(self, response: str, ground_truth: str) -> Dict:
+    def analyze(self, response: str, ground_truth: str) -> dict:
         """
         Analyse a single LLM response against a ground-truth string.
 
@@ -152,11 +173,12 @@ class HallucinationHunter:
         resp_tok = _tokenize(response)
         truth_tok = _tokenize(ground_truth)
 
-        precision, recall, f1 = _precision_recall_f1(resp_tok, truth_tok)
+        _, _, f1 = _precision_recall_f1(resp_tok, truth_tok)
         jaccard = _jaccard(set(resp_tok), set(truth_tok))
         bigram = _bigram_overlap(resp_tok, truth_tok)
         novel = _novel_token_ratio(resp_tok, truth_tok)
         length = _length_ratio(resp_tok, truth_tok)
+        known_ratio = (1.0 - novel) if resp_tok else 0.0
 
         # Similarity composite (higher = more similar = less drift)
         similarity = (
@@ -164,7 +186,7 @@ class HallucinationHunter:
             + self.w_jaccard * jaccard
             + self.w_bigram * bigram
             + self.w_length * length
-            + self.w_novel * (1.0 - novel)
+            + self.w_novel * known_ratio
         )
         # Clamp to [0, 1]
         similarity = max(0.0, min(1.0, similarity))
@@ -185,8 +207,8 @@ class HallucinationHunter:
         }
 
     def batch_analyze(
-        self, pairs: List[Tuple[str, str]]
-    ) -> List[Dict]:
+        self, pairs: list[tuple[str, str]]
+    ) -> list[dict]:
         """
         Analyse a list of (response, ground_truth) pairs.
 
@@ -200,7 +222,7 @@ class HallucinationHunter:
         """
         return [self.analyze(resp, gt) for resp, gt in pairs]
 
-    def summary(self, results: List[Dict]) -> Dict:
+    def summary(self, results: list[dict]) -> dict:
         """
         Compute aggregate statistics over a list of analyze() results.
 
@@ -212,9 +234,10 @@ class HallucinationHunter:
             return {}
 
         scores = [r["drift_score"] for r in results]
-        risk_counts: Dict[str, int] = {"low": 0, "medium": 0, "high": 0}
+        risk_counts: dict[str, int] = {"low": 0, "medium": 0, "high": 0}
         for r in results:
-            risk_counts[r["hallucination_risk"]] += 1
+            label = r["hallucination_risk"]
+            risk_counts[label] = risk_counts.get(label, 0) + 1
 
         return {
             "n": len(results),
