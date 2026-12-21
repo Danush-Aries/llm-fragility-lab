@@ -1,6 +1,6 @@
 # LLM Fragility Lab — Reference-based lexical drift
 
-> **A zero-dependency toolkit that turns any (response, ground-truth) pair into a drift score in [0, 1] and a categorical hallucination risk — using five complementary lexical signals blended into one number.**
+Compare model responses with reference answers using five lexical similarity signals. The CLI and Python API run offline with the standard library.
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-MIT-00ff41?style=flat-square" alt="license">
@@ -11,28 +11,41 @@
 
 ## Overview
 
-Reference-based lexical scoring can flag differences for review, but cannot establish factual correctness. Some LLM evaluation packages pull in `transformers`, `torch`, and 4 GB of weights just to run cosine on some embeddings. LLM Fragility Lab does the opposite: pure standard library, five cheap lexical signals (token F1, Jaccard, bigram overlap, novel-token ratio, length penalty), a single blended `drift_score`, and a categorical `low / medium / high` risk label. Runs on a Raspberry Pi. Fits in a CI check that adds 200 ms to your test suite.
+Reference-based lexical scoring can flag differences for review, but cannot establish factual correctness. Different wording can express the same fact, and a single changed number can reverse a claim with little effect on lexical similarity. Use this as a first pass to prioritize examples for human review.
+
+LLM Fragility Lab uses pure Python standard library primitives—five lexical signals (token F1, Jaccard, bigram overlap, novel-token ratio, length penalty), a single blended `drift_score`, and a categorical `low / medium / high` risk label.
 
 ## Quickstart
 
 ```bash
 git clone https://github.com/Danush-Aries/llm-fragility-lab.git
 cd llm-fragility-lab
-pip install -r requirements.txt         # only pytest — no runtime deps
+python3 -m venv .venv && source .venv/bin/activate
+python -m pip install -r requirements.txt  # development and test tools
 
 python3 main.py                         # built-in demo
 python3 main.py --batch samples.json    # score a batch
 python3 main.py \
   --response "The Eiffel Tower was built in 1750 by Napoleon." \
   --truth    "The Eiffel Tower was completed in 1889 by Gustave Eiffel."
-# → drift_score: 0.71, risk: high
+python3 main.py --json                  # demo as JSON
 ```
+
+Batch input is a non-empty UTF-8 JSON array. Each item needs a string
+`response` and a string `ground_truth`. Invalid files return exit code 1.
+Use `--json` for machine-readable results without printing sample text.
+
+## Scoring change
+
+Identical non-empty token sequences now score zero drift. The blend includes
+the fraction of known tokens, and Unicode letters and numbers are retained.
+Recompute older baselines before comparing scores from different versions.
 
 ## How it works
 
-- **`HallucinationHunter.analyze()`** tokenises both strings, then computes five signals in parallel: token F1 (harmonic mean of precision/recall), Jaccard (unigram set overlap), bigram overlap (ROUGE-2-ish), novel-token ratio (response words missing from truth), and length ratio (penalty for too short / too long).
+- **`HallucinationHunter.analyze()`** tokenises both strings, then computes five signals in sequence: token F1 (harmonic mean of precision/recall), Jaccard (unigram set overlap), bigram overlap (ROUGE-2-ish), novel-token ratio (response words missing from truth), and length ratio (penalty for too short / too long).
 - **Weighted blend** — default weights `[0.35, 0.25, 0.20, 0.15, 0.05]` sum to 1.0; override via constructor kwargs to tune sensitivity per domain (factual QA vs summarisation vs code gen).
-- **Risk buckets** — `drift < 0.25 → low`, `< 0.5 → medium`, else `high`. Tunable via subclass.
+- **Risk buckets** — `drift < 0.35 → low`, `< 0.65 → medium`, else `high`. Tunable via subclass.
 - **Batch + summary** — `batch_analyze(pairs)` runs the pipeline over a list; `summary(results)` gives you mean / min / max drift and a `risk_counts` histogram, ready to plot.
 - **CLI** — `--response`/`--truth` for single, `--batch <json>` for many, `--json` for pipe-friendly output. Backend package importable directly: `from backend.app.engines.hallucination_hunter import HallucinationHunter`.
 
@@ -46,7 +59,7 @@ python3 main.py \
 | Novel token ratio | Fraction of response words absent from the ground truth vocabulary |
 | Length ratio | Penalty for responses that are far shorter or longer than expected |
 
-A `drift_score` near **0** means the response closely matches the ground truth. A score near **1** indicates high divergence and likely hallucination.
+A `drift_score` near **0** means the response closely matches the ground truth. A score near **1** indicates high divergence in wording.
 
 ## Python API
 
@@ -99,7 +112,7 @@ llm-fragility-lab/
 │           ├── __init__.py
 │           └── hallucination_hunter.py   # core scoring engine
 ├── tests/
-│   └── test_hallucination_hunter.py      # 29 unit tests
+│   └── test_hallucination_hunter.py      # scoring tests
 ├── main.py                               # CLI entry point
 ├── samples.json                          # example batch input
 ├── requirements.txt
@@ -108,11 +121,11 @@ llm-fragility-lab/
 
 ## Stack
 
-Python 3.9+ stdlib only (`re`, `math`, `collections`) · `pytest` for the 29-test suite · optional `numpy>=1.24` if you extend with vector metrics.
+Python 3.9+ stdlib only (`re`, `math`, `collections`) · `pytest` for the test suite · optional `numpy>=1.24` if you extend with vector metrics.
 
 ## Contributing
 
-PRs welcome. New signals should implement a `_score_<name>(resp_tokens, truth_tokens) -> float in [0, 1]` method on `HallucinationHunter` and register in the weight vector — the blend arithmetic will pick them up automatically.
+For new signals, update the constructor, weighted blend and range tests together. Include a short example demonstrating the scoring change.
 
 ## License
 

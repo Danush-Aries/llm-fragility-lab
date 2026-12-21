@@ -13,7 +13,7 @@ from typing import Dict, List, Tuple
 
 def _normalize(text: str) -> str:
     """Lowercase and strip punctuation."""
-    return re.sub(r"[^a-z0-9\s]", "", text.lower()).strip()
+    return re.sub(r"[^\w\s]|_", "", text.lower()).strip()
 
 
 def _tokenize(text: str) -> List[str]:
@@ -58,7 +58,7 @@ def _bigram_overlap(response_tokens: List[str], truth_tokens: List[str]) -> floa
     resp_bg = _ngrams(response_tokens, 2)
     truth_bg = _ngrams(truth_tokens, 2)
     if not truth_bg:
-        return 1.0 if not resp_bg else 0.0
+        return float(response_tokens == truth_tokens)
     common = sum((resp_bg & truth_bg).values())
     return common / sum(truth_bg.values())
 
@@ -74,7 +74,7 @@ def _novel_token_ratio(response_tokens: List[str], truth_tokens: List[str]) -> f
 
 def _length_ratio(response_tokens: List[str], truth_tokens: List[str]) -> float:
     """Response/truth length ratio, capped at a penalty in [0, 1]."""
-    if not truth_tokens:
+    if not truth_tokens or not response_tokens:
         return 0.0
     ratio = len(response_tokens) / len(truth_tokens)
     # Penalise very short (<0.5x) or very long (>2x) responses
@@ -111,6 +111,9 @@ class HallucinationHunter:
         weight_novel: float = 0.15,
         weight_length: float = 0.05,
     ) -> None:
+        weights = (weight_f1, weight_jaccard, weight_bigram, weight_novel, weight_length)
+        if not all(math.isfinite(w) and w >= 0 for w in weights):
+            raise ValueError("Weights must be finite and nonnegative")
         total = weight_f1 + weight_jaccard + weight_bigram + weight_novel + weight_length
         if abs(total - 1.0) > 1e-6:
             raise ValueError(f"Weights must sum to 1.0, got {total:.4f}")
@@ -161,8 +164,7 @@ class HallucinationHunter:
             + self.w_jaccard * jaccard
             + self.w_bigram * bigram
             + self.w_length * length
-            # novel ratio contributes negatively (more novel = less similar)
-            - self.w_novel * novel
+            + self.w_novel * (1.0 - novel)
         )
         # Clamp to [0, 1]
         similarity = max(0.0, min(1.0, similarity))
